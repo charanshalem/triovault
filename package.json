@@ -1,0 +1,23 @@
+{
+  "name": "triovault",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TRIOVAULT — High-Performance Private Cloud Storage Platform for 3 Authorized Members",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "npm --workspace=apps/api run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "test": "npm --workspace=apps/api test",
+    "typecheck": "npm --workspace=apps/api run typecheck && npm --workspace=apps/web run typecheck",
+    "prisma:generate": "npm --workspace=apps/api run prisma:generate",
+    "prisma:migrate": "npm --workspace=apps/api run prisma:migrate"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

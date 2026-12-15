@@ -1,0 +1,335 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum MemberRole {
+  OWNER
+  MEMBER
+}
+
+enum MemberStatus {
+  ACTIVE
+  DEACTIVATED
+}
+
+enum SharePermission {
+  VIEWER
+  EDITOR
+}
+
+enum FileCategory {
+  DOCUMENT
+  IMAGE
+  VIDEO
+  AUDIO
+  ARCHIVE
+  OTHER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum UploadStatus {
+  INITIATED
+  UPLOADING
+  COMPLETED
+  FAILED
+  ABORTED
+}
+
+enum ThemeMode {
+  SYSTEM
+  LIGHT
+  DARK
+}
+
+enum ViewMode {
+  GRID
+  LIST
+}
+
+enum SortField {
+  NAME
+  MODIFIED
+  UPLOADED
+  SIZE
+  TYPE
+}
+
+enum SortOrder {
+  ASC
+  DESC
+}
+
+model User {
+  id                String       @id @default(cuid())
+  email             String       @unique
+  name              String
+  passwordHash      String       @map("password_hash")
+  role              MemberRole   @default(MEMBER)
+  status            MemberStatus @default(ACTIVE)
+  avatarColor       String       @default("#3b82f6") @map("avatar_color")
+  storageQuotaBytes BigInt       @default(53687091200) @map("storage_quota_bytes")
+  lastLoginAt       DateTime?    @map("last_login_at")
+  deactivatedAt     DateTime?    @map("deactivated_at")
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+
+  sessions               Session[]
+  folders                Folder[]         @relation("FolderOwner")
+  files                  File[]           @relation("FileOwner")
+  folderMemberships      FolderMember[]   @relation("FolderMemberUser")
+  grantedFolderShares    FolderMember[]   @relation("FolderMemberGranter")
+  filePermissions        FilePermission[] @relation("FilePermissionUser")
+  grantedFileShares      FilePermission[] @relation("FilePermissionGranter")
+  favorites              Favorite[]
+  sentInvitations        Invitation[]     @relation("InvitationSender")
+  activityLogs           ActivityLog[]
+  uploadSessions         UploadSession[]
+  storageUsage           StorageUsage?
+  preferences            UserPreference?
+
+  @@index([status])
+  @@index([role])
+  @@map("users")
+}
+
+model Session {
+  id           String    @id @default(cuid())
+  tokenHash    String    @unique @map("token_hash")
+  userId       String    @map("user_id")
+  userAgent    String?   @map("user_agent")
+  ipAddress    String?   @map("ip_address")
+  expiresAt    DateTime  @map("expires_at")
+  revokedAt    DateTime? @map("revoked_at")
+  lastActiveAt DateTime  @default(now()) @map("last_active_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Invitation {
+  id          String           @id @default(cuid())
+  email       String
+  tokenHash   String           @unique @map("token_hash")
+  invitedById String           @map("invited_by_id")
+  role        MemberRole       @default(MEMBER)
+  status      InvitationStatus @default(PENDING)
+  expiresAt   DateTime         @map("expires_at")
+  acceptedAt  DateTime?        @map("accepted_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  invitedBy User @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([email, status])
+  @@index([status, expiresAt])
+  @@map("invitations")
+}
+
+model Folder {
+  id           String    @id @default(cuid())
+  name         String
+  parentId     String?   @map("parent_id")
+  ownerId      String    @map("owner_id")
+  isSharedRoot Boolean   @default(false) @map("is_shared_root")
+  isTrashed    Boolean   @default(false) @map("is_trashed")
+  trashedAt    DateTime? @map("trashed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  owner      User           @relation("FolderOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  parent     Folder?        @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children   Folder[]       @relation("FolderHierarchy")
+  files      File[]
+  members    FolderMember[]
+  favorites  Favorite[]
+  uploads    UploadSession[]
+
+  @@index([ownerId, parentId, isTrashed])
+  @@index([parentId, isTrashed])
+  @@index([name])
+  @@index([isTrashed, trashedAt])
+  @@map("folders")
+}
+
+model File {
+  id             String       @id @default(cuid())
+  name           String
+  sanitizedName  String       @map("sanitized_name")
+  extension      String
+  mimeType       String       @map("mime_type")
+  category       FileCategory
+  sizeBytes      BigInt       @map("size_bytes")
+  r2Key          String       @unique @map("r2_key")
+  thumbnailR2Key String?      @map("thumbnail_r2_key")
+  checksumSha256 String?      @map("checksum_sha256")
+  folderId       String?      @map("folder_id")
+  ownerId        String       @map("owner_id")
+  isTrashed      Boolean      @default(false) @map("is_trashed")
+  trashedAt      DateTime?    @map("trashed_at")
+  accessCount    Int          @default(0) @map("access_count")
+  lastAccessedAt DateTime?    @map("last_accessed_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  owner       User             @relation("FileOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  folder      Folder?          @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  permissions FilePermission[]
+  favorites   Favorite[]
+
+  @@index([ownerId, folderId, isTrashed])
+  @@index([folderId, isTrashed])
+  @@index([ownerId, isTrashed, updatedAt(sort: Desc)])
+  @@index([ownerId, isTrashed, lastAccessedAt(sort: Desc)])
+  @@index([category, isTrashed])
+  @@index([extension, isTrashed])
+  @@index([name])
+  @@index([createdAt(sort: Desc)])
+  @@index([isTrashed, trashedAt])
+  @@map("files")
+}
+
+model FolderMember {
+  id          String          @id @default(cuid())
+  folderId    String          @map("folder_id")
+  userId      String          @map("user_id")
+  permission  SharePermission @default(VIEWER)
+  grantedById String          @map("granted_by_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  folder    Folder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  user      User   @relation("FolderMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User   @relation("FolderMemberGranter", fields: [grantedById], references: [id], onDelete: Cascade)
+
+  @@unique([folderId, userId])
+  @@index([userId])
+  @@map("folder_members")
+}
+
+model FilePermission {
+  id          String          @id @default(cuid())
+  fileId      String          @map("file_id")
+  userId      String          @map("user_id")
+  permission  SharePermission @default(VIEWER)
+  grantedById String          @map("granted_by_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  file      File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user      User @relation("FilePermissionUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User @relation("FilePermissionGranter", fields: [grantedById], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, userId])
+  @@index([userId])
+  @@map("file_permissions")
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  fileId    String?  @map("file_id")
+  folderId  String?  @map("folder_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file   File?   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folder Folder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fileId])
+  @@unique([userId, folderId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("favorites")
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  action     String
+  targetType String   @map("target_type")
+  targetId   String?  @map("target_id")
+  targetName String?  @map("target_name")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([targetType, targetId])
+  @@index([createdAt(sort: Desc)])
+  @@map("activity_logs")
+}
+
+model UploadSession {
+  id             String       @id @default(cuid())
+  userId         String       @map("user_id")
+  folderId       String?      @map("folder_id")
+  fileName       String       @map("file_name")
+  mimeType       String       @map("mime_type")
+  sizeBytes      BigInt       @map("size_bytes")
+  r2Key          String       @unique @map("r2_key")
+  r2UploadId     String?      @map("r2_upload_id")
+  status         UploadStatus @default(INITIATED)
+  partsCompleted Int          @default(0) @map("parts_completed")
+  totalParts     Int          @default(1) @map("total_parts")
+  errorMessage   String?      @map("error_message")
+  expiresAt      DateTime     @map("expires_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder Folder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([expiresAt])
+  @@map("upload_sessions")
+}
+
+model StorageUsage {
+  id            String   @id @default(cuid())
+  userId        String   @unique @map("user_id")
+  totalBytes    BigInt   @default(0) @map("total_bytes")
+  fileCount     Int      @default(0) @map("file_count")
+  folderCount   Int      @default(0) @map("folder_count")
+  documentBytes BigInt   @default(0) @map("document_bytes")
+  imageBytes    BigInt   @default(0) @map("image_bytes")
+  videoBytes    BigInt   @default(0) @map("video_bytes")
+  audioBytes    BigInt   @default(0) @map("audio_bytes")
+  otherBytes    BigInt   @default(0) @map("other_bytes")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("storage_usage")
+}
+
+model UserPreference {
+  id                String    @id @default(cuid())
+  userId            String    @unique @map("user_id")
+  theme             ThemeMode @default(SYSTEM)
+  defaultView       ViewMode  @default(GRID) @map("default_view")
+  sortBy            SortField @default(MODIFIED) @map("sort_by")
+  sortOrder         SortOrder @default(DESC) @map("sort_order")
+  uploadConcurrency Int       @default(3) @map("upload_concurrency")
+  recentFolderIds   String[]  @default([]) @map("recent_folder_ids")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
